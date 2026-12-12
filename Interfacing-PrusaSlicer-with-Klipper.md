@@ -1,4 +1,4 @@
-hyiger · 2026-12-12 · revision 2 (checked against PrusaSlicer 2.9.8, Klipper `9ef7a5b01` and Moonraker `73e8d7976`; see [Revision notes](#revision-notes))
+hyiger · 2026-12-12 · revision 3 (checked against PrusaSlicer 2.9.8, Klipper `9ef7a5b01` and Moonraker `73e8d7976`; see [Revision notes](#revision-notes))
 
 ## Overview
 
@@ -14,7 +14,7 @@ The design principle is thin slicer G-code. The slicer's start and end hooks cal
 | Pressure advance per filament for the print | Filament start G-code, which runs after `PRINT_START` |
 | Homing, leveling, purge, park, pause, cancel | The printer's macros |
 
-**Scope of the sample macros.** They assume a single-extruder printer with a rectangular reachable area, a configured Z probe and known offsets. For other machines (toolchangers, delta or other non-rectangular kinematics, gantry leveling), have `PRINT_START` and `PRINT_END` call the printer's existing homing, leveling, purge and park routines.
+**Scope of the sample macros.** They assume a single-extruder printer with a rectangular reachable area, a configured Z probe and known offsets. For other machines (toolchangers, delta or other non-rectangular kinematics, gantry leveling), have `PRINT_START` and `PRINT_END` call the printer's existing homing, leveling, purge and park routines. The Core One with INDX on this fork is set up differently: see [Core One with INDX (this fork)](#core-one-with-indx-this-fork).
 
 This guide assumes a working Klipper + Moonraker installation with Mainsail or Fluidd.
 
@@ -243,6 +243,86 @@ gcode:
 
 **Pause, color change and cancel.** Bare Klipper `PAUSE` stops file playback and saves state. Parking, retracting and the filament swap come from the printer's installed pause macros and the operator, so the `M600` here is a pause for a manual swap. A canceled print never reaches `PRINT_END`, and bare Klipper `CANCEL_PRINT` only stops the file and clears the pause state. It leaves the heaters and the fan on. Heater shutdown and any cancel parking have to come from a `CANCEL_PRINT` macro, such as the one in Mainsail's `client.cfg`, which parks, then runs `TURN_OFF_HEATERS` and `M106 S0`. Reuse or extend the `PAUSE`, `RESUME` and `CANCEL_PRINT` macros you already have, including ones brought in by includes.
 
+## Core One with INDX (this fork)
+
+The rest of this page describes thin slicer G-code: short hooks that call macros. The INDX profile of this fork does the opposite on purpose, and this section says where it differs. The details are in [`coreone/slicer/README.md`](https://github.com/hyiger/coreone-indx-klipper/blob/main/coreone/slicer/README.md) and [`coreone/docs/INDX.md`](https://github.com/hyiger/coreone-indx-klipper/blob/main/coreone/docs/INDX.md).
+
+**Why the sequences stay in the slicer.** On Prusa's firmware a tool change of the INDX is not one firmware command. Prusa's printer profile spells it out in its tool change G-code: retract on the way to the dock, park, pick, enter the nozzle cleaner, eject the old pellet, purge, wipe, leave. This fork implements the commands that profile uses, so the profile's start, tool change, layer and end G-code are kept step for step, and only what Klipper cannot take is changed. There is no `PRINT_START` or `PRINT_END` macro.
+
+**Status (2026-12-12).** A two-tool test print (two boxes, a tool change in every layer) ran on a Core One with INDX on 2026-12-11 without a fault. Beyond that, sliced files have run only against the fork's simulated machine or through klippy's batch mode. The printer it ran on is still limited to 50 mm/s and 500 mm/s² in `[printer]`, so prints take longer than the slicer estimates.
+
+### Making the profile
+
+Export the configuration you print with on Prusa's firmware (printer, print and filament profile in one file) and convert it with the script in `coreone/slicer`:
+
+```
+PrusaSlicer --printer-profile "Prusa CORE One INDX 8T HF0.4 nozzle" \
+    --print-profile "0.20mm Balanced ★ @COREONEINDX HF0.4" \
+    --material-profile "Generic PLA @COREONEINDX HF0.4" --save prusa.ini
+python3 make_profile.py prusa.ini klipper.ini
+```
+
+Then slice with it (`PrusaSlicer --load klipper.ini --export-gcode model.3mf`), or load it with **File → Import → Import Config** and save the printer preset under a name of its own. Prusa's print and filament presets stay as they are; only the printer preset differs.
+
+`make_profile.py` replaces the five custom G-code fields (start, end, tool change, before layer change, after layer change) with the fork's versions, and sets:
+
+| Setting | Value | Why |
+| --- | --- | --- |
+| G-code flavor | Klipper | As in [Printer profile settings](#printer-profile-settings) |
+| Supports binary G-code | Off | Klipper reads text |
+| How to apply limits | Use for time estimate | PrusaSlicer writes no machine limits for the Klipper flavor; the start G-code carries the `M201` it needs |
+| Color change G-code, Pause print G-code | `PAUSE` | Needs `[pause_resume]` |
+
+Upload works as described under [PrusaSlicer physical printer](#prusaslicer-physical-printer): the INDX changes nothing there.
+
+### What differs from the general advice on this page
+
+| General advice above | With the INDX profile of this fork |
+| --- | --- |
+| Start and end hooks call `PRINT_START` / `PRINT_END` | Prusa's start, tool change and end sequences, adapted; no such macros |
+| Remove `M201`, `M203`, `M205` | `M201` and `M204` are kept and handled by `[indx_gcode]`: they are capped by `max_accel` of `[printer]`, so a printer configured to move slowly stays slow |
+| Replace `M572` with `SET_PRESSURE_ADVANCE` and a newly calibrated value | `M572 S` from Prusa's filament presets is kept: `[indx_gcode]` passes it to `SET_PRESSURE_ADVANCE` unchanged (both are in seconds), and `W` as the smooth time. The `M573` next to it is ignored |
+| Homing, leveling and purge live in macros | `G28 X Y`, `G28 Z`, one `BED_MESH_CALIBRATE` over the first layer's area (Prusa: four `G29`), and the purge in the nozzle cleaner (`G12`, `G750` from `[indx_nozzle_cleaner]`) are in the start G-code |
+| Remove `M862.x`, `M555` | Removed here too, with `M115 U`, `M591`, `M141`/`M191`, `M569`, `G29 G` and `M574` |
+| Arc fitting off, or on with `[gcode_arcs]` | Prusa's print presets have it on: `[gcode_arcs]` is required |
+| A single extruder | `T<n>` and `P0` with `S`, `L` and `D`, and `G27 W3` (to the dock, with the filament pulled back on the way), come from `[indx_toolchanger]` |
+
+Three more differences from Prusa's firmware that show in the G-code:
+
+- **Tool offsets are not measured at the start of a print.** Prusa's start G-code has `G427`; here the offsets are those of the printer configuration. Measure them with `INDX_TOOL_OFFSET_CALIBRATE` and keep them with `SAVE_CONFIG`.
+- **An empty nozzle for the mesh, and after the print.** Prusa's firmware pulls the filament back by itself before it probes and at the end of a print. Here the start G-code asks for it with `INDX_RETRACT_FOR_PROBING` and the end G-code with `INDX_AUTO_RETRACT` (`[indx_auto_retract]`).
+- **The bed goes down by 50 mm at the end**, after the tool is parked, so the sheet can be taken out. A cancelled print never reaches its end G-code; `coreone/slicer/README.md` has a macro for Mainsail's `CANCEL_PRINT` that does the same.
+
+The fan of the docks is run by the after-layer-change G-code, as in Prusa's profile: `M106 P6`, which `[indx_gcode]` sends to `[fan_generic dock_fan]`. Without `[indx_gcode]` Klipper would take it for the print fan.
+
+### Config sections the INDX profile relies on
+
+Besides the sections for the head, the tool changer, Z homing and the bed mesh that `coreone/docs/INDX.md` describes:
+
+| Section | Needed for |
+| --- | --- |
+| `[indx_gcode]` | `M201`, `M204`, `M572`, `M906 P`, `M106 P6` |
+| `[indx_nozzle_cleaner]` | `G12`, `G750`: enter, purge, wipe, leave |
+| `[indx_auto_retract]` | `INDX_RETRACT_FOR_PROBING`, `INDX_AUTO_RETRACT` |
+| `[fan_generic dock_fan]` | The fan of the docks |
+| `[gcode_arcs]` | `G2`/`G3` from arc fitting |
+| `[exclude_object]` | The object labels PrusaSlicer writes for Klipper |
+| `[virtual_sdcard]`, `[pause_resume]` | File playback, `PAUSE` |
+| `[heater_bed]`, `[bed_mesh]` | `M140`/`M190`, `BED_MESH_CALIBRATE` |
+| `[extruder]` with `max_extrude_cross_section: 50` and `max_extrude_only_distance: 100` | A purge is a lot of filament on a short way |
+
+### Models to try it with
+
+`coreone/slicer/make_multicolor_3mf.py` writes a 3MF project without settings, to slice with the converted profile:
+
+```
+python3 make_multicolor_3mf.py boxes.3mf --boxes 20,20,0.6 --tools 1,2
+python3 make_multicolor_3mf.py block.3mf --block 40,40,4.8 --tools 1,2 --checker 2,2,2
+python3 make_multicolor_3mf.py benchy.3mf --stl 3DBenchy.stl --tools 1,2 --checker 2,2,4
+```
+
+The first is two boxes side by side, one per tool: the smallest print with tool changes. The other two cut a block or a model into cells that take turns between the tools along X, Y and Z. Every layer then has every tool in it, and a tool offset that is wrong shows as a step where two cells meet: on the walls for X and Y, on the bottom and the top for Z.
+
 ## Troubleshooting
 
 | Symptom | Likely cause | Fix |
@@ -302,6 +382,8 @@ Motion and pressure-advance references:
 - [Klipper runtime pressure advance state](https://github.com/Klipper3d/klipper/blob/9ef7a5b018ce7e5c35ea1a5f25ffe332d9bf9247/klippy/kinematics/extruder.py#L67-L104)
 
 ## Revision notes
+
+Revision 3 (2026-12-12) adds the section [Core One with INDX (this fork)](#core-one-with-indx-this-fork) and a pointer to it in the Overview. It is written from `coreone/slicer/README.md` and `coreone/docs/INDX.md` at `main` `2bf00b9c`. Nothing else was changed.
 
 Revision 2 (2026-12-12) is a full review of revision 1 against the sources above. Every link was fetched, and each cited code range was read at its pinned version. What changed:
 
