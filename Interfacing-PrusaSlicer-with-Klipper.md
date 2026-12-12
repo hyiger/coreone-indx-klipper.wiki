@@ -1,4 +1,4 @@
-hyiger · 2026-12-12 · revision 3 (checked against PrusaSlicer 2.9.8, Klipper `9ef7a5b01` and Moonraker `73e8d7976`; see [Revision notes](#revision-notes))
+hyiger · 2026-12-12 · revision 4 (checked against PrusaSlicer 2.9.8, Klipper `9ef7a5b01` and Moonraker `73e8d7976`; see [Revision notes](#revision-notes))
 
 ## Overview
 
@@ -89,9 +89,9 @@ Prusa's stock custom G-code targets Prusa firmware and hardware, so most of it s
 | `M862.x` | Printer model, nozzle and firmware checks | Remove |
 | `M555` | Print area for adaptive routines | Remove |
 | `G80`, `G29` with Prusa parameters | Mesh bed leveling | `BED_MESH_CALIBRATE` in `PRINT_START` |
-| `G76` | PINDA probe temperature interpolation (Buddy firmware) | No direct equivalent; follow the target printer's probe setup |
+| `G76` | PINDA probe temperature calibration (8-bit firmware of the MK3 family; Buddy firmware has no `G76`) | No direct equivalent; follow the target printer's probe setup |
 | `M201`, `M203`, `M205` | Machine limits | Remove; limits belong in `[printer]`, or use `SET_VELOCITY_LIMIT` |
-| `M900`, `M572` (often in **filament** start G-code) | Linear advance, pressure advance | Corresponding feature: `SET_PRESSURE_ADVANCE ADVANCE=<value>`, using a value calibrated on Klipper. Prusa values don't carry over |
+| `M900`, `M572` (often in **filament** start G-code) | Linear advance, pressure advance | Corresponding feature: `SET_PRESSURE_ADVANCE ADVANCE=<value>`. Buddy firmware's `M572 S` is in seconds, as Klipper's value is, and can serve as a starting point; what an `M900 K` means depends on the firmware's linear advance version. Calibrate on Klipper for the final value |
 | Hardcoded purge line | Sized for a Prusa bed | Move into the printer's purge routine |
 | `M601` | Pause | `PAUSE` (needs `[pause_resume]`) |
 | `M600` | Color change | An `M600` macro that pauses for a manual swap |
@@ -382,6 +382,8 @@ Motion and pressure-advance references:
 - [Klipper runtime pressure advance state](https://github.com/Klipper3d/klipper/blob/9ef7a5b018ce7e5c35ea1a5f25ffe332d9bf9247/klippy/kinematics/extruder.py#L67-L104)
 
 ## Revision notes
+
+Revision 4 (2026-12-12) corrects two rows of the table under [Removing Prusa-firmware G-code](#removing-prusa-firmware-g-code). `G76` was attributed to Buddy firmware; it belongs to the 8-bit firmware of the MK3 family, and the Buddy source (checked at a v8.0.1-based tree) does not handle it. The pressure advance row said that Prusa's values don't carry over; Buddy's `M572 S` has the same unit as Klipper's pressure advance, so it is a usable starting value.
 
 Revision 3 (2026-12-12) adds the section [Core One with INDX (this fork)](#core-one-with-indx-this-fork) and a pointer to it in the Overview. It is written from `coreone/slicer/README.md` and `coreone/docs/INDX.md` at `main` `2bf00b9c`. Nothing else was changed.
 
