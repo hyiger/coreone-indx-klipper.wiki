@@ -249,7 +249,7 @@ The rest of this page describes thin slicer G-code: short hooks that call macros
 
 **Why the sequences stay in the slicer.** On Prusa's firmware a tool change of the INDX is not one firmware command. Prusa's printer profile spells it out in its tool change G-code: retract on the way to the dock, park, pick, enter the nozzle cleaner, eject the old pellet, purge, wipe, leave. This fork implements the commands that profile uses, so the profile's start, tool change, layer and end G-code are kept step for step, and only what Klipper cannot take is changed. There is no `PRINT_START` or `PRINT_END` macro.
 
-**Status (2026-12-12).** A two-tool test print (two boxes, a tool change in every layer) ran on a Core One with INDX on 2026-12-11 without a fault. Beyond that, sliced files have run only against the fork's simulated machine or through klippy's batch mode. The printer it ran on is still limited to 50 mm/s and 500 mm/s² in `[printer]`, so prints take longer than the slicer estimates.
+**What has run.** The dated record of test prints is kept with the profile, at the top of `coreone/slicer/README.md`, and is not repeated here. At the time of this revision it lists two-tool prints on 2026-12-11 and 2026-12-12 and a four-tool Benchy on 2026-12-13, all on one printer and in PLA. Treat anything beyond that as untested.
 
 ### Making the profile
 
@@ -271,7 +271,8 @@ Then slice with it (`PrusaSlicer --load klipper.ini --export-gcode model.3mf`), 
 | G-code flavor | Klipper | As in [Printer profile settings](#printer-profile-settings) |
 | Supports binary G-code | Off | Klipper reads text |
 | How to apply limits | Use for time estimate | PrusaSlicer writes no machine limits for the Klipper flavor; the start G-code carries the `M201` it needs |
-| Color change G-code, Pause print G-code | `PAUSE` | Needs `[pause_resume]` |
+| Color change G-code | `M600` | With the macros of `coreone/macros` (part of the stock configuration), `M600` is a guided filament change: the tool that prints unloads at the waste bin, the printer asks for the new filament, then loads, purges and resumes. Without such a macro, `[indx_gcode]` takes `M600` as a plain pause. Needs `[pause_resume]` |
+| Pause print G-code | `PAUSE` | A plain pause. Needs `[pause_resume]` |
 
 Upload works as described under [PrusaSlicer physical printer](#prusaslicer-physical-printer): the INDX changes nothing there.
 
@@ -281,9 +282,9 @@ Upload works as described under [PrusaSlicer physical printer](#prusaslicer-phys
 | --- | --- |
 | Start and end hooks call `PRINT_START` / `PRINT_END` | Prusa's start, tool change and end sequences, adapted; no such macros |
 | Remove `M201`, `M203`, `M205` | `M201` and `M204` are kept and handled by `[indx_gcode]`: they are capped by `max_accel` of `[printer]`, so a printer configured to move slowly stays slow |
-| Replace `M572` with `SET_PRESSURE_ADVANCE` and a newly calibrated value | `M572 S` from Prusa's filament presets is kept: `[indx_gcode]` passes it to `SET_PRESSURE_ADVANCE` unchanged (both are in seconds), and `W` as the smooth time. The `M573` next to it is ignored |
+| Replace `M572` with `SET_PRESSURE_ADVANCE` and a newly calibrated value | `M572 S` from Prusa's filament presets is kept: `[indx_gcode]` passes it to `SET_PRESSURE_ADVANCE` unchanged (both are in seconds), and `W` as the smooth time. The `M573 R` that follows it restores a measured value: with `[indx_pressure_advance]` (in the stock `machine.cfg`), the value that `M574` measured with the load cell for that tool replaces the filament's `M572`. Without that section, `M573 R` does nothing |
 | Homing, leveling and purge live in macros | `G28 X Y`, `G28 Z`, one `BED_MESH_CALIBRATE` over the first layer's area (Prusa: four `G29`), and the purge in the nozzle cleaner (`G12`, `G750` from `[indx_nozzle_cleaner]`) are in the start G-code |
-| Remove `M862.x`, `M555` | Removed here too, with `M115 U`, `M591`, `M141`/`M191`, `M569`, `G29 G` and `M574` |
+| Remove `M862.x`, `M555` | Kept: `M862.1` for every tool the print uses (the nozzle check of `[indx_nozzles]`: a file sliced for another nozzle diameter, high flow or a hardened nozzle is stopped before anything heats), and `M574` for every tool that is not flexible (`[indx_pressure_advance]` measures its pressure advance in the waste bin when the tool is first picked). Left out: `M862.2` to `M862.6`, `M115 U`, `M555`, `M591`, `M141`/`M191`, `M569` and `G29 G`. A file sliced with Prusa's own profile still works with the stock configuration: `M862.2`/`M862.3` go to `[indx_model]`, `M555` to `[indx_gcode]`, and `M141`/`M191` to `[chamber_cooling]` |
 | Arc fitting off, or on with `[gcode_arcs]` | Prusa's print presets have it on: `[gcode_arcs]` is required |
 | A single extruder | `T<n>` and `P0` with `S`, `L` and `D`, and `G27 W3` (to the dock, with the filament pulled back on the way), come from `[indx_toolchanger]` |
 
@@ -291,7 +292,7 @@ Three more differences from Prusa's firmware that show in the G-code:
 
 - **Tool offsets are not measured at the start of a print.** Prusa's start G-code has `G427`; here the offsets are those of the printer configuration. Measure them with `INDX_TOOL_OFFSET_CALIBRATE` and keep them with `SAVE_CONFIG`.
 - **An empty nozzle for the mesh, and after the print.** Prusa's firmware pulls the filament back by itself before it probes and at the end of a print. Here the start G-code asks for it with `INDX_RETRACT_FOR_PROBING` and the end G-code with `INDX_AUTO_RETRACT` (`[indx_auto_retract]`).
-- **The bed goes down by 50 mm at the end**, after the tool is parked, so the sheet can be taken out. A cancelled print never reaches its end G-code; `coreone/slicer/README.md` has a macro for Mainsail's `CANCEL_PRINT` that does the same.
+- **The bed goes down by 50 mm at the end**, after the tool is parked, so the sheet can be taken out. A cancelled print never reaches its end G-code. Instead, with Mainsail's `mainsail.cfg` and the cancel hook in `coreone/macros/client.cfg`, `coreone/macros/cancel.cfg` lowers the bed and closes the chamber vent after a cancel. There is no macro to copy: include the files as `coreone/macros/README.md` describes.
 
 The fan of the docks is run by the after-layer-change G-code, as in Prusa's profile: `M106 P6`, which `[indx_gcode]` sends to `[fan_generic dock_fan]`. Without `[indx_gcode]` Klipper would take it for the print fan.
 
@@ -304,6 +305,9 @@ Besides the sections for the head, the tool changer, Z homing and the bed mesh t
 | `[indx_gcode]` | `M201`, `M204`, `M572`, `M906 P`, `M106 P6` |
 | `[indx_nozzle_cleaner]` | `G12`, `G750`: enter, purge, wipe, leave |
 | `[indx_auto_retract]` | `INDX_RETRACT_FOR_PROBING`, `INDX_AUTO_RETRACT` |
+| `[indx_nozzles]` | `M862.1`, the nozzle check (without it the lines do nothing) |
+| `[indx_pressure_advance]` | `M574` and `M573 R`, pressure advance measured with the load cell (without it they do nothing) |
+| The macros of `coreone/macros` | `M600` as a guided filament change, and the bed and vent after a cancel |
 | `[fan_generic dock_fan]` | The fan of the docks |
 | `[gcode_arcs]` | `G2`/`G3` from arc fitting |
 | `[exclude_object]` | The object labels PrusaSlicer writes for Klipper |
@@ -382,6 +386,8 @@ Motion and pressure-advance references:
 - [Klipper runtime pressure advance state](https://github.com/Klipper3d/klipper/blob/9ef7a5b018ce7e5c35ea1a5f25ffe332d9bf9247/klippy/kinematics/extruder.py#L67-L104)
 
 ## Revision notes
+
+Revision 5 (2026-12-21) brings the section [Core One with INDX (this fork)](#core-one-with-indx-this-fork) up to the current profile (issue #207). It was checked against `coreone/slicer/make_profile.py`, `coreone/slicer/klipper_start.gcode`, `coreone/slicer/README.md` and `coreone/config` at `main` `0dd9c9b2`. It was not checked against a freshly exported and converted profile. Changes: colour change (`M600`) and pause (`PAUSE`) are separate rows; `M862.1`, `M574` and `M573 R` are listed as kept and explained; the cancel note points at `coreone/macros/cancel.cfg`; the dated test history is referred to the slicer README; two config sections and the macros are added to the table. The rest of the page is unchanged.
 
 Revision 4 (2026-12-12) corrects two rows of the table under [Removing Prusa-firmware G-code](#removing-prusa-firmware-g-code). `G76` was attributed to Buddy firmware; it belongs to the 8-bit firmware of the MK3 family, and the Buddy source (checked at a v8.0.1-based tree) does not handle it. The pressure advance row said that Prusa's values don't carry over; Buddy's `M572 S` has the same unit as Klipper's pressure advance, so it is a usable starting value.
 
